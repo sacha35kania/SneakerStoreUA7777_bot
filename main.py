@@ -1,4 +1,5 @@
 
+import hashlib
 import logging
 import os
 
@@ -72,10 +73,10 @@ async def get_phone(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def get_product(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not ADMIN_ID:
         await update.message.reply_text(
-            "Дякуємо! Заявку отримано, але адміністратор ще не налаштований."
+            "Дякуємо! Адміністратор ще не налаштований."
         )
     else:
-        text = (
+        order_text = (
             "🛍 НОВЕ ЗАМОВЛЕННЯ\n\n"
             f"Ім'я: {context.user_data['name']}\n"
             f"Телефон: {context.user_data['phone']}\n"
@@ -83,9 +84,11 @@ async def get_product(update: Update, context: ContextTypes.DEFAULT_TYPE):
         )
         await context.bot.send_message(
             chat_id=int(ADMIN_ID),
-            text=text
+            text=order_text
         )
-        await update.message.reply_text("Дякуємо! Заявку передано магазину 💙💛")
+        await update.message.reply_text(
+            "Дякуємо! Заявку передано магазину 💙💛"
+        )
 
     context.user_data.clear()
     await update.message.reply_text("Головне меню:", reply_markup=menu())
@@ -94,22 +97,42 @@ async def get_product(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 async def cancel(update: Update, context: ContextTypes.DEFAULT_TYPE):
     context.user_data.clear()
-    await update.message.reply_text("Замовлення скасовано.", reply_markup=menu())
+    await update.message.reply_text(
+        "Замовлення скасовано.",
+        reply_markup=menu()
+    )
     return ConversationHandler.END
 
 
 def main():
     if not TOKEN:
-        raise RuntimeError("Не задано BOT_TOKEN у Render Environment")
+        raise RuntimeError("Не задано BOT_TOKEN у Render")
+
+    external_url = os.getenv("RENDER_EXTERNAL_URL")
+    if not external_url:
+        raise RuntimeError("Не знайдено RENDER_EXTERNAL_URL")
+
+    port = int(os.getenv("PORT", "10000"))
+    webhook_path = "telegram-webhook"
+    webhook_url = f"{external_url.rstrip('/')}/{webhook_path}"
+    secret = hashlib.sha256(TOKEN.encode()).hexdigest()
 
     app = Application.builder().token(TOKEN).build()
 
     order = ConversationHandler(
-        entry_points=[CallbackQueryHandler(buttons, pattern="^order$")],
+        entry_points=[
+            CallbackQueryHandler(buttons, pattern="^order$")
+        ],
         states={
-            NAME: [MessageHandler(filters.TEXT & ~filters.COMMAND, get_name)],
-            PHONE: [MessageHandler(filters.TEXT & ~filters.COMMAND, get_phone)],
-            PRODUCT: [MessageHandler(filters.TEXT & ~filters.COMMAND, get_product)],
+            NAME: [
+                MessageHandler(filters.TEXT & ~filters.COMMAND, get_name)
+            ],
+            PHONE: [
+                MessageHandler(filters.TEXT & ~filters.COMMAND, get_phone)
+            ],
+            PRODUCT: [
+                MessageHandler(filters.TEXT & ~filters.COMMAND, get_product)
+            ],
         },
         fallbacks=[CommandHandler("cancel", cancel)],
     )
@@ -117,7 +140,17 @@ def main():
     app.add_handler(CommandHandler("start", start))
     app.add_handler(order)
     app.add_handler(CallbackQueryHandler(buttons))
-    app.run_polling()
+
+    logging.info("Starting webhook on port %s", port)
+
+    app.run_webhook(
+        listen="0.0.0.0",
+        port=port,
+        url_path=webhook_path,
+        webhook_url=webhook_url,
+        secret_token=secret,
+        drop_pending_updates=True,
+    )
 
 
 if __name__ == "__main__":
