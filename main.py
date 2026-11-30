@@ -1,3 +1,4 @@
+
 import hashlib
 import logging
 import os
@@ -25,6 +26,8 @@ ORDER_CHAT_ID = (
     or os.getenv("ADMIN_CHAT_ID", "").strip()
 )
 
+CATALOG_LINK = "https://t.me/+q-cn7EyIfmpkNGZi"
+
 NAME, PHONE, PRODUCT = range(3)
 POST_NAME, POST_PRICE, POST_SIZES, POST_DESCRIPTION, POST_PHOTO = range(5)
 
@@ -50,17 +53,29 @@ async def buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await q.answer()
 
     if q.data == "catalog":
+        catalog_keyboard = InlineKeyboardMarkup([[
+            InlineKeyboardButton(
+                "👟 Відкрити каталог товарів",
+                url=CATALOG_LINK
+            )
+        ]])
         await context.bot.send_message(
             chat_id=q.from_user.id,
-            text="👟 Каталог наших моделей скоро буде доступний!",
-            reply_markup=menu()
+            text=(
+                "👟 Наш каталог взуття 💙💛\n\n"
+                "У каналі зібрані моделі з фото, цінами та розмірами. "
+                "Оберіть товар і натисніть «🛍 Замовити» під публікацією."
+            ),
+            reply_markup=catalog_keyboard
         )
+
     elif q.data == "contacts":
         await context.bot.send_message(
             chat_id=q.from_user.id,
             text="☎️ Напишіть нам своє запитання.",
             reply_markup=menu()
         )
+
     elif q.data == "order":
         await context.bot.send_message(
             chat_id=q.from_user.id,
@@ -129,6 +144,7 @@ async def is_channel_admin(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not CHANNEL_ID:
         await update.message.reply_text("У Render не задано CHANNEL_ID.")
         return False
+
     try:
         member = await context.bot.get_chat_member(
             chat_id=int(CHANNEL_ID),
@@ -140,10 +156,12 @@ async def is_channel_admin(update: Update, context: ContextTypes.DEFAULT_TYPE):
             )
             return False
         return True
+
     except Exception:
         logging.exception("Не вдалося перевірити адміністратора каналу")
         await update.message.reply_text(
-            "Не вдалося перевірити права. Переконайтеся, що бот є адміністратором каналу."
+            "Не вдалося перевірити права. Переконайтеся, "
+            "що бот є адміністратором каналу."
         )
         return False
 
@@ -151,6 +169,7 @@ async def is_channel_admin(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def post_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not await is_channel_admin(update, context):
         return ConversationHandler.END
+
     context.user_data["new_product"] = {}
     await update.message.reply_text("Введіть назву товару:")
     return POST_NAME
@@ -182,12 +201,14 @@ async def post_description(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 async def post_photo(update: Update, context: ContextTypes.DEFAULT_TYPE):
     item = context.user_data.get("new_product", {})
+
     caption = (
         f"👟 {item.get('name', '')}\n"
         f"💰 Ціна: {item.get('price', '')}\n"
         f"📏 Розміри: {item.get('sizes', '')}\n\n"
         f"{item.get('description', '')}"
     )
+
     keyboard = InlineKeyboardMarkup([[
         InlineKeyboardButton("🛍 Замовити", callback_data="order")
     ]])
@@ -203,6 +224,7 @@ async def post_photo(update: Update, context: ContextTypes.DEFAULT_TYPE):
             "✅ Товар успішно опубліковано в каналі!",
             reply_markup=menu()
         )
+
     except Exception:
         logging.exception("Помилка публікації товару в канал")
         await update.message.reply_text(
@@ -216,12 +238,17 @@ async def post_photo(update: Update, context: ContextTypes.DEFAULT_TYPE):
 def main():
     if not TOKEN:
         raise RuntimeError("Не задано BOT_TOKEN у Render")
+
     if not CHANNEL_ID:
         logging.warning("CHANNEL_ID не налаштований")
+
     if not ORDER_CHAT_ID:
         logging.warning("GROUP_ID або ADMIN_CHAT_ID не налаштований")
 
-    external_url = "".join(os.getenv("RENDER_EXTERNAL_URL", "").split())
+    external_url = "".join(
+        os.getenv("RENDER_EXTERNAL_URL", "").split()
+    )
+
     if not external_url.startswith("https://"):
         raise RuntimeError("RENDER_EXTERNAL_URL має бути HTTPS адресою")
 
@@ -235,11 +262,19 @@ def main():
 
     order = ConversationHandler(
         per_chat=False,
-        entry_points=[CallbackQueryHandler(buttons, pattern="^order$")],
+        entry_points=[
+            CallbackQueryHandler(buttons, pattern="^order$")
+        ],
         states={
-            NAME: [MessageHandler(filters.TEXT & ~filters.COMMAND, get_name)],
-            PHONE: [MessageHandler(filters.TEXT & ~filters.COMMAND, get_phone)],
-            PRODUCT: [MessageHandler(filters.TEXT & ~filters.COMMAND, get_product)],
+            NAME: [
+                MessageHandler(filters.TEXT & ~filters.COMMAND, get_name)
+            ],
+            PHONE: [
+                MessageHandler(filters.TEXT & ~filters.COMMAND, get_phone)
+            ],
+            PRODUCT: [
+                MessageHandler(filters.TEXT & ~filters.COMMAND, get_product)
+            ],
         },
         fallbacks=[CommandHandler("cancel", cancel)],
     )
@@ -247,11 +282,24 @@ def main():
     publish = ConversationHandler(
         entry_points=[CommandHandler("post", post_start)],
         states={
-            POST_NAME: [MessageHandler(filters.TEXT & ~filters.COMMAND, post_name)],
-            POST_PRICE: [MessageHandler(filters.TEXT & ~filters.COMMAND, post_price)],
-            POST_SIZES: [MessageHandler(filters.TEXT & ~filters.COMMAND, post_sizes)],
-            POST_DESCRIPTION: [MessageHandler(filters.TEXT & ~filters.COMMAND, post_description)],
-            POST_PHOTO: [MessageHandler(filters.PHOTO, post_photo)],
+            POST_NAME: [
+                MessageHandler(filters.TEXT & ~filters.COMMAND, post_name)
+            ],
+            POST_PRICE: [
+                MessageHandler(filters.TEXT & ~filters.COMMAND, post_price)
+            ],
+            POST_SIZES: [
+                MessageHandler(filters.TEXT & ~filters.COMMAND, post_sizes)
+            ],
+            POST_DESCRIPTION: [
+                MessageHandler(
+                    filters.TEXT & ~filters.COMMAND,
+                    post_description
+                )
+            ],
+            POST_PHOTO: [
+                MessageHandler(filters.PHOTO, post_photo)
+            ],
         },
         fallbacks=[CommandHandler("cancel", cancel)],
     )
@@ -262,6 +310,7 @@ def main():
     app.add_handler(CallbackQueryHandler(buttons))
 
     logging.info("Запуск Telegram-магазину")
+
     app.run_webhook(
         listen="0.0.0.0",
         port=port,
