@@ -109,8 +109,9 @@ def main():
         raise RuntimeError("Не задано BOT_TOKEN у Render")
 
     external_url = "".join(
-    os.getenv("RENDER_EXTERNAL_URL", "").split()
-)
+         os.getenv("RENDER_EXTERNAL_URL", 
+    "").split() 
+    )
 
     if not external_url.startswith("https://"):
         raise RuntimeError(
