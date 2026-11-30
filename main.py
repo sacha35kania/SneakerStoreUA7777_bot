@@ -16,7 +16,7 @@ from telegram.ext import (
 
 logging.basicConfig(level=logging.INFO)
 
-TOKEN = os.getenv("BOT_TOKEN")
+TOKEN = "".join(os.getenv("BOT_TOKEN", "").split())
 ADMIN_ID = os.getenv("ADMIN_ID")
 
 NAME, PHONE, PRODUCT = range(3)
