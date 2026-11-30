@@ -19,14 +19,12 @@ logging.basicConfig(
     level=logging.INFO,
 )
 
-# Налаштування
 TOKEN = "".join(os.getenv("BOT_TOKEN", "").split())
-ADMIN_ID = os.getenv("ADMIN_ID", "").strip()
+GROUP_ID = os.getenv("GROUP_ID", "").strip()
 
 NAME, PHONE, PRODUCT = range(3)
 
 
-# Головне меню
 def menu():
     return InlineKeyboardMarkup([
         [InlineKeyboardButton("👟 Каталог", callback_data="catalog")],
@@ -35,7 +33,6 @@ def menu():
     ])
 
 
-# Команда старт
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(
         "Вітаємо у Sneaker Store Ukraine! 💙💛\n"
@@ -44,7 +41,6 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     )
 
 
-# Обробка кнопок
 async def buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
     q = update.callback_query
     await q.answer()
@@ -68,45 +64,39 @@ async def buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
     return ConversationHandler.END
 
 
-# Отримання імені
 async def get_name(update: Update, context: ContextTypes.DEFAULT_TYPE):
     context.user_data["name"] = update.message.text.strip()
-
-    await update.message.reply_text(
-        "Введіть номер телефону:"
-    )
+    await update.message.reply_text("Введіть номер телефону:")
     return PHONE
 
 
-# Отримання телефону
 async def get_phone(update: Update, context: ContextTypes.DEFAULT_TYPE):
     context.user_data["phone"] = update.message.text.strip()
-
-    await update.message.reply_text(
-        "Яке взуття бажаєте замовити?"
-    )
+    await update.message.reply_text("Яке взуття бажаєте замовити?")
     return PRODUCT
 
 
-# Отримання товару та відправлення замовлення
 async def get_product(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if not ADMIN_ID:
+    if not GROUP_ID:
+        logging.error("GROUP_ID не налаштований")
         await update.message.reply_text(
-            "Дякуємо! Адміністратор ще не налаштований."
+            "Не вдалося передати замовлення. "
+            "Спробуйте пізніше."
         )
     else:
         try:
-            admin_id = int(ADMIN_ID)
+            group_id = int(GROUP_ID)
 
             order_text = (
                 "🛍 НОВЕ ЗАМОВЛЕННЯ\n\n"
                 f"Ім'я: {context.user_data['name']}\n"
                 f"Телефон: {context.user_data['phone']}\n"
-                f"Товар: {update.message.text}"
+                f"Товар: {update.message.text}\n"
+                f"Telegram ID: {update.effective_user.id}"
             )
 
             await context.bot.send_message(
-                chat_id=admin_id,
+                chat_id=group_id,
                 text=order_text
             )
 
@@ -114,9 +104,8 @@ async def get_product(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 "Дякуємо! Заявку передано магазину 💙💛"
             )
 
-        except (ValueError, Exception):
+        except Exception:
             logging.exception("Помилка відправлення замовлення")
-
             await update.message.reply_text(
                 "Не вдалося передати замовлення. "
                 "Спробуйте пізніше."
@@ -132,30 +121,22 @@ async def get_product(update: Update, context: ContextTypes.DEFAULT_TYPE):
     return ConversationHandler.END
 
 
-# Скасування замовлення
 async def cancel(update: Update, context: ContextTypes.DEFAULT_TYPE):
     context.user_data.clear()
-
     await update.message.reply_text(
         "Замовлення скасовано.",
         reply_markup=menu()
     )
-
     return ConversationHandler.END
 
 
-# Запуск бота
 def main():
-
     if not TOKEN:
-        raise RuntimeError(
-            "Не задано BOT_TOKEN у Render"
-        )
+        raise RuntimeError("Не задано BOT_TOKEN у Render")
 
-    if not ADMIN_ID:
-        logging.warning("ADMIN_ID не налаштований")
+    if not GROUP_ID:
+        logging.warning("GROUP_ID не налаштований")
 
-    # Адреса Render
     external_url = "".join(
         os.getenv("RENDER_EXTERNAL_URL", "").split()
     )
@@ -166,35 +147,25 @@ def main():
         )
 
     external_url = external_url.rstrip("/")
-
-    # Порт Render
     port = int(os.getenv("PORT", "10000"))
 
-    # Webhook
     webhook_path = "telegram-webhook"
     webhook_url = f"{external_url}/{webhook_path}"
 
-    # Секрет webhook
     secret = hashlib.sha256(
         TOKEN.encode("utf-8")
     ).hexdigest()
 
-    # Створення Telegram бота
     app = (
         Application.builder()
         .token(TOKEN)
         .build()
     )
 
-    # Обробка замовлень
     order = ConversationHandler(
         entry_points=[
-            CallbackQueryHandler(
-                buttons,
-                pattern="^order$"
-            )
+            CallbackQueryHandler(buttons, pattern="^order$")
         ],
-
         states={
             NAME: [
                 MessageHandler(
@@ -202,14 +173,12 @@ def main():
                     get_name
                 )
             ],
-
             PHONE: [
                 MessageHandler(
                     filters.TEXT & ~filters.COMMAND,
                     get_phone
                 )
             ],
-
             PRODUCT: [
                 MessageHandler(
                     filters.TEXT & ~filters.COMMAND,
@@ -217,27 +186,17 @@ def main():
                 )
             ],
         },
-
         fallbacks=[
             CommandHandler("cancel", cancel)
         ],
     )
 
-    # Реєстрація команд
-    app.add_handler(
-        CommandHandler("start", start)
-    )
-
+    app.add_handler(CommandHandler("start", start))
     app.add_handler(order)
-
-    app.add_handler(
-        CallbackQueryHandler(buttons)
-    )
+    app.add_handler(CallbackQueryHandler(buttons))
 
     logging.info("Запуск Sneaker Store Ukraine")
-    logging.info("Webhook налаштований")
 
-    # Запуск сервера
     app.run_webhook(
         listen="0.0.0.0",
         port=port,
