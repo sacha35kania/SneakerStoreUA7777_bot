@@ -110,8 +110,10 @@ def main():
 
     external_url = os.getenv("RENDER_EXTERNAL_URL", "").strip()
 
-    if not external_url:
-        raise RuntimeError("Не знайдено RENDER_EXTERNAL_URL")
+    if not external_url.startswith("https://"):
+        raise RuntimeError(
+            "RENDER_EXTERNAL_URL має бути правильною HTTPS адресою"
+        )
 
     external_url = external_url.rstrip("/")
 
@@ -145,7 +147,7 @@ def main():
     app.add_handler(order)
     app.add_handler(CallbackQueryHandler(buttons))
 
-    logging.info("Starting webhook on port %s", port)
+    logging.info("Webhook URL: %s", webhook_url)
 
     app.run_webhook(
         listen="0.0.0.0",
@@ -159,5 +161,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-
-
