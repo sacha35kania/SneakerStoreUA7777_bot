@@ -108,13 +108,17 @@ def main():
     if not TOKEN:
         raise RuntimeError("Не задано BOT_TOKEN у Render")
 
-    external_url = os.getenv("RENDER_EXTERNAL_URL")
+    external_url = os.getenv("RENDER_EXTERNAL_URL", "").strip()
+
     if not external_url:
         raise RuntimeError("Не знайдено RENDER_EXTERNAL_URL")
 
+    external_url = external_url.rstrip("/")
+
     port = int(os.getenv("PORT", "10000"))
     webhook_path = "telegram-webhook"
-    webhook_url = f"{external_url.rstrip('/')}/{webhook_path}"
+    webhook_url = f"{external_url}/{webhook_path}"
+
     secret = hashlib.sha256(TOKEN.encode()).hexdigest()
 
     app = Application.builder().token(TOKEN).build()
@@ -155,3 +159,5 @@ def main():
 
 if __name__ == "__main__":
     main()
+
+
