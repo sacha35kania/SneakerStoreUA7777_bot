@@ -203,8 +203,6 @@ async def choose_product(update: Update, context: ContextTypes.DEFAULT_TYPE):
         product = result.data[0]
         context.user_data["selected_product"] = product
 
-        # Read all size rows. If size rows exist but all are out of stock,
-        # do not incorrectly fall back to the general products.stock value.
         sizes_result = (
             supabase.table("product_sizes")
             .select("id,size,stock")
@@ -241,7 +239,6 @@ async def choose_product(update: Update, context: ContextTypes.DEFAULT_TYPE):
             )
             return CHOOSE_SIZE
 
-        # Legacy products without rows in product_sizes use products.stock.
         stock = int(product.get("stock") or 0)
         if stock <= 0:
             await q.edit_message_text(
@@ -370,38 +367,6 @@ async def get_quantity(update: Update, context: ContextTypes.DEFAULT_TYPE):
     return CONFIRM
 
 
-def check_stock_again(context):
-    """Recheck current stock immediately before saving the order."""
-    product = context.user_data["selected_product"]
-    quantity = int(context.user_data["quantity"])
-    size_id = context.user_data.get("selected_size_id")
-
-    if size_id:
-        result = (
-            supabase.table("product_sizes")
-            .select("stock")
-            .eq("id", size_id)
-            .eq("product_id", product["id"])
-            .limit(1)
-            .execute()
-        )
-    else:
-        result = (
-            supabase.table("products")
-            .select("stock")
-            .eq("id", product["id"])
-            .eq("is_active", True)
-            .limit(1)
-            .execute()
-        )
-
-    if not result.data:
-        return False, 0
-
-    current_stock = int(result.data[0].get("stock") or 0)
-    return current_stock >= quantity, current_stock
-
-
 async def confirm_order(update: Update, context: ContextTypes.DEFAULT_TYPE):
     q = update.callback_query
     await q.answer()
@@ -423,68 +388,32 @@ async def confirm_order(update: Update, context: ContextTypes.DEFAULT_TYPE):
     quantity = int(context.user_data["quantity"])
     price = float(product.get("price") or 0)
     total = round(price * quantity, 2)
-    order = None
 
     try:
-        enough_stock, current_stock = check_stock_again(context)
-        if not enough_stock:
-            await q.edit_message_text(
-                "На жаль, залишок змінився. "
-                f"Зараз доступно: {current_stock} шт. "
-                "Почніть замовлення ще раз."
-            )
-            context.user_data.clear()
-            return ConversationHandler.END
+        # This RPC creates the customer/order/order item and deducts stock
+        # atomically inside one PostgreSQL transaction.
+        rpc_result = supabase.rpc(
+            "create_order_and_deduct_stock",
+            {
+                "p_telegram_id": user.id,
+                "p_customer_name": context.user_data["name"],
+                "p_phone": context.user_data["phone"],
+                "p_product_id": product["id"],
+                "p_size": context.user_data["selected_size"],
+                "p_quantity": quantity,
+                "p_price": price,
+            },
+        ).execute()
 
-        customer_result = (
-            supabase.table("customers")
-            .upsert({
-                "telegram_id": user.id,
-                "name": context.user_data["name"],
-                "full_name": context.user_data["name"],
-                "phone": context.user_data["phone"],
-            }, on_conflict="telegram_id")
-            .select("id")
-            .execute()
-        )
-        if not customer_result.data:
-            raise RuntimeError("Supabase не повернув ID клієнта")
+        rpc_rows = rpc_result.data or []
+        if isinstance(rpc_rows, dict):
+            rpc_rows = [rpc_rows]
+        if not rpc_rows:
+            raise RuntimeError("CRM не повернула номер створеного замовлення")
 
-        customer_id = customer_result.data[0]["id"]
-        order_result = (
-            supabase.table("orders")
-            .insert({
-                "customer_id": customer_id,
-                "status": "new",
-                "total": total,
-                "customer_name": context.user_data["name"],
-                "phone": context.user_data["phone"],
-                "product_name": product["name"],
-                "source": "telegram",
-            })
-            .select("id,order_number")
-            .execute()
-        )
-        if not order_result.data:
-            raise RuntimeError("Supabase не повернув створене замовлення")
-
-        order = order_result.data[0]
-        try:
-            supabase.table("order_items").insert({
-                "order_id": order["id"],
-                "product_id": product["id"],
-                "product_name": product["name"],
-                "size": context.user_data["selected_size"],
-                "quantity": quantity,
-                "price": price,
-                "subtotal": total,
-            }).execute()
-        except Exception:
-            # Remove the incomplete order if its item could not be saved.
-            supabase.table("orders").delete().eq("id", order["id"]).execute()
-            raise
-
+        order = rpc_rows[0]
         order_number = order.get("order_number") or "—"
+
         await q.edit_message_text(
             "✅ Замовлення успішно оформлено!\n\n"
             f"Номер замовлення: {order_number}\n"
@@ -520,13 +449,23 @@ async def confirm_order(update: Update, context: ContextTypes.DEFAULT_TYPE):
             reply_markup=menu(),
         )
 
-    except Exception:
-        logging.exception("Помилка збереження замовлення в Supabase")
-        try:
-            await q.edit_message_text(
-                "Не вдалося зберегти замовлення. "
-                "Будь ласка, спробуйте пізніше."
+    except Exception as exc:
+        logging.exception("Помилка атомарного створення замовлення")
+        error_text = str(exc).lower()
+        if "недостатньо" in error_text or "insufficient_stock" in error_text:
+            message = (
+                "На жаль, потрібної кількості вже немає в наявності. "
+                "Поверніться до каталогу та оберіть іншу кількість або розмір."
             )
+        elif "товар не знайдено" in error_text or "product_not_found" in error_text:
+            message = "Цей товар більше недоступний. Оберіть інший товар."
+        else:
+            message = (
+                "Не вдалося оформити замовлення. "
+                "Залишок не змінено. Спробуйте пізніше або зверніться до менеджера."
+            )
+        try:
+            await q.edit_message_text(message)
         except Exception:
             logging.exception("Не вдалося показати помилку користувачу")
 
