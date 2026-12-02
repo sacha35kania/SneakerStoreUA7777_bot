@@ -37,7 +37,6 @@ supabase = (
 
 CATALOG_LINK = "https://t.me/+q-cn7EyIfmpkNGZi"
 
-# States for customer ordering and admin product publishing
 NAME, PHONE, PRODUCT, CHOOSE_PRODUCT, CHOOSE_SIZE, QUANTITY, CONFIRM = range(7)
 POST_NAME, POST_PRICE, POST_SIZES, POST_DESCRIPTION, POST_PHOTO = range(7, 12)
 
@@ -390,8 +389,6 @@ async def confirm_order(update: Update, context: ContextTypes.DEFAULT_TYPE):
     total = round(price * quantity, 2)
 
     try:
-        # This RPC creates the customer/order/order item and deducts stock
-        # atomically inside one PostgreSQL transaction.
         rpc_result = supabase.rpc(
             "create_order_and_deduct_stock",
             {
