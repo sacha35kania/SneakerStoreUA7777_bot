@@ -1,3 +1,4 @@
+
 import hashlib
 import logging
 import os
@@ -495,7 +496,9 @@ async def cancel(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 async def is_channel_admin(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not CHANNEL_ID:
-        await update.message.reply_text("У Render не задано CHANNEL_ID.")
+        await update.effective_message.reply_text(
+            "У Render не задано CHANNEL_ID."
+        )
         return False
 
     try:
@@ -504,18 +507,86 @@ async def is_channel_admin(update: Update, context: ContextTypes.DEFAULT_TYPE):
             user_id=update.effective_user.id,
         )
         if member.status not in ("administrator", "creator"):
-            await update.message.reply_text(
+            await update.effective_message.reply_text(
                 "Команда доступна лише адміністратору магазину."
             )
             return False
         return True
     except Exception:
         logging.exception("Не вдалося перевірити адміністратора каналу")
-        await update.message.reply_text(
+        await update.effective_message.reply_text(
             "Не вдалося перевірити права. Переконайтеся, "
             "що бот є адміністратором каналу."
         )
         return False
+
+
+async def list_orders(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not await is_channel_admin(update, context):
+        return
+
+    if not supabase:
+        await update.effective_message.reply_text("CRM тимчасово недоступна.")
+        return
+
+    try:
+        result = (
+            supabase.table("orders")
+            .select(
+                "id,order_number,customer_name,phone,"
+                "product_name,total,created_at,status"
+            )
+            .eq("status", "new")
+            .order("created_at", desc=True)
+            .limit(10)
+            .execute()
+        )
+
+        orders = result.data or []
+
+        if not orders:
+            await update.effective_message.reply_text(
+                "📦 Нових замовлень поки немає."
+            )
+            return
+
+        for order in orders:
+            items_result = (
+                supabase.table("order_items")
+                .select("product_name,size,quantity,price,subtotal")
+                .eq("order_id", order["id"])
+                .execute()
+            )
+            items = items_result.data or []
+
+            message = (
+                f"🛍 ЗАМОВЛЕННЯ №{order.get('order_number', '—')}\n\n"
+                f"Ім'я: {order.get('customer_name') or '—'}\n"
+                f"Телефон: {order.get('phone') or '—'}\n"
+                f"Товар: {order.get('product_name') or '—'}\n"
+            )
+
+            for item in items:
+                message += (
+                    f"\n• {item.get('product_name') or 'Товар'}"
+                    f"\n  Розмір: {item.get('size') or '—'}"
+                    f"\n  Кількість: {item.get('quantity') or 0}"
+                    f"\n  Ціна: {item.get('price') or 0} грн\n"
+                )
+
+            message += (
+                f"\nСума: {order.get('total') or 0} грн"
+                f"\nСтатус: {order.get('status') or '—'}"
+                f"\nДата: {order.get('created_at') or '—'}"
+            )
+
+            await update.effective_message.reply_text(message)
+
+    except Exception:
+        logging.exception("Помилка отримання нових замовлень")
+        await update.effective_message.reply_text(
+            "Не вдалося завантажити замовлення з CRM."
+        )
 
 
 async def post_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -611,7 +682,7 @@ def main():
 
     app = Application.builder().token(TOKEN).build()
 
-    order = ConversationHandler(
+    order_conversation = ConversationHandler(
         per_chat=False,
         entry_points=[
             CallbackQueryHandler(buttons, pattern="^order$")
@@ -645,7 +716,7 @@ def main():
         ],
     )
 
-    publish = ConversationHandler(
+    publish_conversation = ConversationHandler(
         entry_points=[CommandHandler("post", post_start)],
         states={
             POST_NAME: [
@@ -671,15 +742,16 @@ def main():
     )
 
     app.add_handler(CommandHandler("start", start))
-    app.add_handler(order)
-    app.add_handler(publish)
+    app.add_handler(CommandHandler("orders", list_orders))
+    app.add_handler(order_conversation)
+    app.add_handler(publish_conversation)
     app.add_handler(CallbackQueryHandler(buttons))
 
     logging.info("Запуск Telegram-магазину")
     app.run_webhook(
         listen="0.0.0.0",
         port=port,
-        url_path=webhook_path,
+        url_path="telegram-webhook",
         webhook_url=webhook_url,
         secret_token=secret,
         drop_pending_updates=True,
