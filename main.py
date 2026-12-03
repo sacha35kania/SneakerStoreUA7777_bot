@@ -213,3 +213,585 @@ async def get_product(update: Update, context: ContextTypes.DEFAULT_TYPE):
             "Помилка пошуку. Спробуйте ще раз."
         )
         return PRODUCT
+
+async def choose_product(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    q = update.callback_query
+    await q.answer()
+
+    product_id = q.data.split(":", 1)[1]
+
+    try:
+        result = (
+            supabase.table("products")
+            .select("id,name,price,stock,size,image_url")
+            .eq("id", product_id)
+            .eq("is_active", True)
+            .limit(1)
+            .execute()
+        )
+
+        if not result.data:
+            await q.edit_message_text("Товар більше недоступний.")
+            return ConversationHandler.END
+
+        product = result.data[0]
+        context.user_data["selected_product"] = product
+
+        sizes_result = (
+            supabase.table("product_sizes")
+            .select("id,size,stock")
+            .eq("product_id", product_id)
+            .execute()
+        )
+
+        sizes = sizes_result.data or []
+        available = [
+            item for item in sizes
+            if int(item.get("stock") or 0) > 0
+        ]
+
+        if available:
+            keyboard = [
+                [InlineKeyboardButton(
+                    f"{item['size']} (залишок: {item['stock']})",
+                    callback_data=f"size:{item['id']}",
+                )]
+                for item in available
+            ]
+
+            keyboard.append([
+                InlineKeyboardButton(
+                    "❌ Скасувати",
+                    callback_data="cancel_order",
+                )
+            ])
+
+            await q.edit_message_text(
+                f"{product['name']}\n"
+                f"Ціна: {float(product.get('price') or 0):.2f} грн\n\n"
+                "Оберіть розмір:",
+                reply_markup=InlineKeyboardMarkup(keyboard),
+            )
+            return CHOOSE_SIZE
+
+        stock = int(product.get("stock") or 0)
+
+        if stock <= 0:
+            await q.edit_message_text("Товару немає в наявності.")
+            return ConversationHandler.END
+
+        context.user_data["selected_size_id"] = None
+        context.user_data["selected_size"] = product.get("size") or "Уточнюйте"
+        context.user_data["available_stock"] = stock
+
+        await q.edit_message_text(
+            f"Розмір: {context.user_data['selected_size']}\n"
+            f"Залишок: {stock}\n\n"
+            "Введіть кількість:"
+        )
+        return QUANTITY
+
+    except Exception:
+        logging.exception("Помилка вибору товару")
+        await q.edit_message_text("Не вдалося отримати товар.")
+        return ConversationHandler.END
+
+
+async def choose_size(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    q = update.callback_query
+    await q.answer()
+
+    size_id = q.data.split(":", 1)[1]
+    product = context.user_data.get("selected_product")
+
+    if not product:
+        await q.edit_message_text("Почніть замовлення знову: /start")
+        return ConversationHandler.END
+
+    try:
+        result = (
+            supabase.table("product_sizes")
+            .select("id,product_id,size,stock")
+            .eq("id", size_id)
+            .eq("product_id", product["id"])
+            .limit(1)
+            .execute()
+        )
+
+        if not result.data:
+            await q.edit_message_text("Розмір недоступний.")
+            return ConversationHandler.END
+
+        item = result.data[0]
+        stock = int(item.get("stock") or 0)
+
+        if stock <= 0:
+            await q.edit_message_text("Цей розмір закінчився.")
+            return ConversationHandler.END
+
+        context.user_data["selected_size_id"] = size_id
+        context.user_data["selected_size"] = item["size"]
+        context.user_data["available_stock"] = stock
+
+        await q.edit_message_text(
+            f"Товар: {product['name']}\n"
+            f"Розмір: {item['size']}\n"
+            f"Залишок: {stock}\n\n"
+            "Введіть кількість:"
+        )
+        return QUANTITY
+
+    except Exception:
+        logging.exception("Помилка вибору розміру")
+        await q.edit_message_text("Не вдалося перевірити розмір.")
+        return ConversationHandler.END
+
+
+async def get_quantity(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    try:
+        quantity = int((update.message.text or "").strip())
+        if quantity < 1:
+            raise ValueError
+    except ValueError:
+        await update.message.reply_text(
+            "Введіть ціле число, наприклад 1:"
+        )
+        return QUANTITY
+
+    stock = int(context.user_data.get("available_stock") or 0)
+
+    if quantity > stock:
+        await update.message.reply_text(
+            f"Є лише {stock} шт. Введіть меншу кількість:"
+        )
+        return QUANTITY
+
+    product = context.user_data.get("selected_product")
+
+    if not product:
+        await update.message.reply_text("Почніть замовлення знову: /start")
+        return ConversationHandler.END
+
+    price = float(product.get("price") or 0)
+    total = round(price * quantity, 2)
+
+    context.user_data["quantity"] = quantity
+    context.user_data["total"] = total
+
+    keyboard = InlineKeyboardMarkup([
+        [InlineKeyboardButton(
+            "✅ Підтвердити замовлення",
+            callback_data="confirm_order",
+        )],
+        [InlineKeyboardButton(
+            "❌ Скасувати",
+            callback_data="cancel_order",
+        )],
+    ])
+
+    await update.message.reply_text(
+        "Перевірте замовлення:\n\n"
+        f"Товар: {product['name']}\n"
+        f"Розмір: {context.user_data['selected_size']}\n"
+        f"Кількість: {quantity}\n"
+        f"Ціна за одиницю: {price:.2f} грн\n"
+        f"Разом: {total:.2f} грн\n\n"
+        "Підтверджуєте?",
+        reply_markup=keyboard,
+    )
+    return CONFIRM
+
+
+async def confirm_order(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    q = update.callback_query
+    await q.answer()
+
+    if not supabase:
+        await q.edit_message_text("CRM тимчасово недоступна.")
+        return ConversationHandler.END
+
+    product = context.user_data.get("selected_product")
+
+    if not product:
+        await q.edit_message_text("Почніть замовлення знову: /start")
+        context.user_data.clear()
+        return ConversationHandler.END
+
+    try:
+        quantity = int(context.user_data["quantity"])
+        price = float(product.get("price") or 0)
+
+        result = supabase.rpc(
+            "create_order_and_deduct_stock",
+            {
+                "p_telegram_id": q.from_user.id,
+                "p_customer_name": context.user_data["name"],
+                "p_phone": context.user_data["phone"],
+                "p_product_id": product["id"],
+                "p_size": context.user_data["selected_size"],
+                "p_quantity": quantity,
+                "p_price": price,
+            },
+        ).execute()
+
+        rows = result.data or []
+        if isinstance(rows, dict):
+            rows = [rows]
+
+        if not rows:
+            raise RuntimeError("CRM не повернула номер замовлення")
+
+        order_number = rows[0].get("order_number") or "—"
+        total = round(price * quantity, 2)
+
+        await q.edit_message_text(
+            "✅ Замовлення успішно оформлено!\n\n"
+            f"Номер: {order_number}\n"
+            f"Товар: {product['name']}\n"
+            f"Розмір: {context.user_data['selected_size']}\n"
+            f"Кількість: {quantity}\n"
+            f"Сума: {total:.2f} грн\n\n"
+            "Наш менеджер зв'яжеться з вами 💙💛"
+        )
+
+        if ORDER_CHAT_ID:
+            await context.bot.send_message(
+                chat_id=int(ORDER_CHAT_ID),
+                text=(
+                    "🛍 НОВЕ ЗАМОВЛЕННЯ\n\n"
+                    f"Номер: {order_number}\n"
+                    f"Ім'я: {context.user_data['name']}\n"
+                    f"Телефон: {context.user_data['phone']}\n"
+                    f"Товар: {product['name']}\n"
+                    f"Розмір: {context.user_data['selected_size']}\n"
+                    f"Кількість: {quantity}\n"
+                    f"Сума: {total:.2f} грн\n"
+                    f"Telegram ID: {q.from_user.id}"
+                ),
+            )
+
+    except Exception:
+        logging.exception("Помилка оформлення замовлення")
+        await q.edit_message_text(
+            "❌ Не вдалося оформити замовлення. "
+            "Спробуйте пізніше або зверніться до менеджера."
+        )
+
+    context.user_data.clear()
+    return ConversationHandler.END
+
+
+async def cancel_order(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    q = update.callback_query
+    await q.answer()
+    context.user_data.clear()
+
+    await q.edit_message_text("Замовлення скасовано.")
+
+    await context.bot.send_message(
+        chat_id=q.from_user.id,
+        text="Головне меню:",
+        reply_markup=menu(),
+    )
+    return ConversationHandler.END
+
+
+async def cancel(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    context.user_data.clear()
+
+    if update.message:
+        await update.message.reply_text(
+            "Дію скасовано.",
+            reply_markup=menu(),
+        )
+
+    return ConversationHandler.END
+# ==============================
+# ПУБЛІКАЦІЯ ТОВАРІВ У TELEGRAM
+# ==============================
+
+async def publish(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not supabase:
+        await update.message.reply_text("❌ Supabase не підключений.")
+        return
+
+    if not CHANNEL_ID:
+        await update.message.reply_text(
+            "❌ Не налаштовано CHANNEL_ID у Render."
+        )
+        return
+
+    # Перевіряємо, чи користувач є адміністратором каналу
+    try:
+        member = await context.bot.get_chat_member(
+            chat_id=int(CHANNEL_ID),
+            user_id=update.effective_user.id,
+        )
+
+        if member.status not in ("administrator", "creator"):
+            await update.message.reply_text(
+                "❌ Публікувати товари може тільки адміністратор каналу."
+            )
+            return
+
+    except Exception:
+        logging.exception("Помилка перевірки адміністратора каналу")
+        await update.message.reply_text(
+            "❌ Не вдалося перевірити права адміністратора. "
+            "Перевір, чи доданий бот до каналу."
+        )
+        return
+
+    await update.message.reply_text("⏳ Починаю публікацію товарів...")
+
+    try:
+        result = (
+            supabase.table("products")
+            .select("id,name,price,stock,size,image_url,telegram_published")
+            .eq("is_active", True)
+            .eq("telegram_published", False)
+            .limit(10)
+            .execute()
+        )
+
+        products = result.data or []
+
+        if not products:
+            await update.message.reply_text(
+                "Усі активні товари вже опубліковані "
+                "або немає товарів для публікації."
+            )
+            return
+
+        published = 0
+        skipped = 0
+
+        for product in products:
+            image_url = product.get("image_url")
+
+            if not image_url:
+                logging.warning(
+                    "Пропущено товар %s: немає фото",
+                    product.get("id"),
+                )
+                skipped += 1
+                continue
+
+            # Отримуємо доступні розміри
+            sizes_result = (
+                supabase.table("product_sizes")
+                .select("size,stock")
+                .eq("product_id", product["id"])
+                .execute()
+            )
+
+            sizes = [
+                item for item in (sizes_result.data or [])
+                if int(item.get("stock") or 0) > 0
+            ]
+
+            if sizes:
+                sizes_text = "\n".join(
+                    f"• {item['size']} — {item['stock']} шт."
+                    for item in sizes
+                )
+            else:
+                stock = int(product.get("stock") or 0)
+
+                if stock <= 0:
+                    skipped += 1
+                    continue
+
+                sizes_text = (
+                    f"• {product.get('size') or 'Уточнюйте'} "
+                    f"— {stock} шт."
+                )
+
+            price = float(product.get("price") or 0)
+
+            caption = (
+                f"👟 {product['name']}\n\n"
+                f"💰 Ціна: {price:.2f} грн\n\n"
+                f"📏 Розміри та залишки:\n{sizes_text}\n\n"
+                "💙💛 Замовляйте у нашому Telegram-боті!"
+            )
+
+            keyboard = InlineKeyboardMarkup([[
+                InlineKeyboardButton(
+                    "🛍 Замовити",
+                    url="https://t.me/SneakerStoreUA7777_bot",
+                )
+            ]])
+
+            # Публікуємо фото з повтором у разі обмежень Telegram
+            sent = False
+
+            for attempt in range(5):
+                try:
+                    await context.bot.send_photo(
+                        chat_id=int(CHANNEL_ID),
+                        photo=image_url,
+                        caption=caption,
+                        reply_markup=keyboard,
+                    )
+                    sent = True
+                    break
+
+                except RetryAfter as exc:
+                    if attempt == 4:
+                        raise
+
+                    wait_seconds = int(exc.retry_after) + 2
+
+                    logging.warning(
+                        "Telegram обмежив публікацію. "
+                        "Повтор через %s секунд.",
+                        wait_seconds,
+                    )
+
+                    await asyncio.sleep(wait_seconds)
+
+            if sent:
+                # Позначаємо товар опублікованим тільки після успішної публікації
+                supabase.table("products").update({
+                    "telegram_published": True
+                }).eq("id", product["id"]).execute()
+
+                published += 1
+                await asyncio.sleep(3)
+
+        await update.message.reply_text(
+            "✅ Публікацію завершено!\n\n"
+            f"Опубліковано: {published}\n"
+            f"Пропущено: {skipped}"
+        )
+
+    except Exception:
+        logging.exception("Помилка публікації товарів")
+        await update.message.reply_text(
+            "❌ Помилка публікації. Перевір журнал Render."
+        )
+
+
+# ==============================
+# ОБРОБНИК ПОМИЛОК
+# ==============================
+
+async def error_handler(
+    update: object,
+    context: ContextTypes.DEFAULT_TYPE,
+):
+    logging.exception(
+        "Помилка під час обробки Telegram-запиту",
+        exc_info=context.error,
+    )
+
+
+# ==============================
+# ЗАПУСК TELEGRAM-БОТА
+# ==============================
+
+def main():
+    if not TOKEN:
+        raise RuntimeError("Не задано BOT_TOKEN у Render.")
+
+    if not SUPABASE_URL or not SUPABASE_KEY:
+        raise RuntimeError(
+            "Не задано SUPABASE_URL або SUPABASE_SERVICE_ROLE_KEY."
+        )
+
+    render_url = os.getenv("RENDER_EXTERNAL_URL", "").strip().rstrip("/")
+    port = int(os.getenv("PORT", "10000"))
+
+    if not render_url:
+        raise RuntimeError("Не задано RENDER_EXTERNAL_URL у Render.")
+
+    application = (
+        Application.builder()
+        .token(TOKEN)
+        .build()
+    )
+
+    # Команда старту
+    application.add_handler(CommandHandler("start", start))
+
+    # Оформлення замовлення
+    order_handler = ConversationHandler(
+        entry_points=[
+            CallbackQueryHandler(begin_order, pattern="^order$")
+        ],
+        states={
+            NAME: [
+                MessageHandler(filters.TEXT & ~filters.COMMAND, get_name)
+            ],
+            PHONE: [
+                MessageHandler(filters.TEXT & ~filters.COMMAND, get_phone)
+            ],
+            PRODUCT: [
+                MessageHandler(filters.TEXT & ~filters.COMMAND, get_product)
+            ],
+            CHOOSE_PRODUCT: [
+                CallbackQueryHandler(
+                    choose_product,
+                    pattern="^prod:",
+                )
+            ],
+            CHOOSE_SIZE: [
+                CallbackQueryHandler(
+                    choose_size,
+                    pattern="^size:",
+                )
+            ],
+            QUANTITY: [
+                MessageHandler(
+                    filters.TEXT & ~filters.COMMAND,
+                    get_quantity,
+                )
+            ],
+            CONFIRM: [
+                CallbackQueryHandler(
+                    confirm_order,
+                    pattern="^confirm_order$",
+                )
+            ],
+        },
+        fallbacks=[
+            CallbackQueryHandler(
+                cancel_order,
+                pattern="^cancel_order$",
+            ),
+            CommandHandler("cancel", cancel),
+        ],
+        allow_reentry=True,
+    )
+
+    application.add_handler(order_handler)
+
+    # Інші кнопки меню
+    application.add_handler(
+        CallbackQueryHandler(
+            buttons,
+            pattern="^(catalog|contacts)$",
+        )
+    )
+
+    # Публікація товарів
+    application.add_handler(
+        CommandHandler("publish", publish)
+    )
+
+    application.add_error_handler(error_handler)
+
+    logging.info("Запуск Telegram-бота через webhook...")
+
+    application.run_webhook(
+        listen="0.0.0.0",
+        port=port,
+        url_path=TOKEN,
+        webhook_url=f"{render_url}/{TOKEN}",
+        allowed_updates=Update.ALL_TYPES,
+    )
+
+
+if __name__ == "__main__":
+    main()
