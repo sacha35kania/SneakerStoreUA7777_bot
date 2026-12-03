@@ -1,6 +1,5 @@
 
 import asyncio
-import hashlib
 import logging
 import os
 
@@ -18,6 +17,7 @@ from telegram.ext import (
 )
 
 logging.getLogger("httpx").setLevel(logging.WARNING)
+
 logging.basicConfig(
     format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
     level=logging.INFO,
@@ -25,6 +25,7 @@ logging.basicConfig(
 
 TOKEN = "".join(os.getenv("BOT_TOKEN", "").split())
 CHANNEL_ID = os.getenv("CHANNEL_ID", "").strip()
+
 ORDER_CHAT_ID = (
     os.getenv("GROUP_ID", "").strip()
     or os.getenv("ADMIN_CHAT_ID", "").strip()
@@ -189,10 +190,12 @@ async def get_product(update: Update, context: ContextTypes.DEFAULT_TYPE):
         keyboard = []
 
         for item in products:
-            keyboard.append([InlineKeyboardButton(
-                f"{item['name']} — {float(item.get('price') or 0):.2f} грн",
-                callback_data=f"prod:{item['id']}",
-            )])
+            keyboard.append([
+                InlineKeyboardButton(
+                    f"{item['name']} — {float(item.get('price') or 0):.2f} грн",
+                    callback_data=f"prod:{item['id']}",
+                )
+            ])
 
         keyboard.append([
             InlineKeyboardButton(
@@ -213,6 +216,7 @@ async def get_product(update: Update, context: ContextTypes.DEFAULT_TYPE):
             "Помилка пошуку. Спробуйте ще раз."
         )
         return PRODUCT
+
 
 async def choose_product(update: Update, context: ContextTypes.DEFAULT_TYPE):
     q = update.callback_query
@@ -455,20 +459,23 @@ async def confirm_order(update: Update, context: ContextTypes.DEFAULT_TYPE):
         )
 
         if ORDER_CHAT_ID:
-            await context.bot.send_message(
-                chat_id=int(ORDER_CHAT_ID),
-                text=(
-                    "🛍 НОВЕ ЗАМОВЛЕННЯ\n\n"
-                    f"Номер: {order_number}\n"
-                    f"Ім'я: {context.user_data['name']}\n"
-                    f"Телефон: {context.user_data['phone']}\n"
-                    f"Товар: {product['name']}\n"
-                    f"Розмір: {context.user_data['selected_size']}\n"
-                    f"Кількість: {quantity}\n"
-                    f"Сума: {total:.2f} грн\n"
-                    f"Telegram ID: {q.from_user.id}"
-                ),
-            )
+            try:
+                await context.bot.send_message(
+                    chat_id=int(ORDER_CHAT_ID),
+                    text=(
+                        "🛍 НОВЕ ЗАМОВЛЕННЯ\n\n"
+                        f"Номер: {order_number}\n"
+                        f"Ім'я: {context.user_data['name']}\n"
+                        f"Телефон: {context.user_data['phone']}\n"
+                        f"Товар: {product['name']}\n"
+                        f"Розмір: {context.user_data['selected_size']}\n"
+                        f"Кількість: {quantity}\n"
+                        f"Сума: {total:.2f} грн\n"
+                        f"Telegram ID: {q.from_user.id}"
+                    ),
+                )
+            except Exception:
+                logging.exception("Замовлення створено, але сповіщення не надіслано")
 
     except Exception:
         logging.exception("Помилка оформлення замовлення")
@@ -506,9 +513,11 @@ async def cancel(update: Update, context: ContextTypes.DEFAULT_TYPE):
         )
 
     return ConversationHandler.END
-# ==============================
+
+
+# ==========================================
 # ПУБЛІКАЦІЯ ТОВАРІВ У TELEGRAM
-# ==============================
+# ==========================================
 
 async def publish(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not supabase:
@@ -521,10 +530,11 @@ async def publish(update: Update, context: ContextTypes.DEFAULT_TYPE):
         )
         return
 
-    # Перевіряємо, чи користувач є адміністратором каналу
     try:
+        channel_id = int(CHANNEL_ID)
+
         member = await context.bot.get_chat_member(
-            chat_id=int(CHANNEL_ID),
+            chat_id=channel_id,
             user_id=update.effective_user.id,
         )
 
@@ -534,15 +544,31 @@ async def publish(update: Update, context: ContextTypes.DEFAULT_TYPE):
             )
             return
 
-    except Exception:
-        logging.exception("Помилка перевірки адміністратора каналу")
+        bot_member = await context.bot.get_chat_member(
+            chat_id=channel_id,
+            user_id=context.bot.id,
+        )
+
+        if bot_member.status not in ("administrator", "creator"):
+            await update.message.reply_text(
+                "❌ Додай бота адміністраторам каналу "
+                "з правом публікації повідомлень."
+            )
+            return
+
+    except Exception as exc:
+        logging.exception("Помилка перевірки каналу")
         await update.message.reply_text(
-            "❌ Не вдалося перевірити права адміністратора. "
-            "Перевір, чи доданий бот до каналу."
+            f"❌ Не вдалося перевірити канал: {str(exc)[:300]}"
         )
         return
 
     await update.message.reply_text("⏳ Починаю публікацію товарів...")
+
+    published = 0
+    skipped = 0
+    failed = 0
+    sent_unmarked = 0
 
     try:
         result = (
@@ -563,25 +589,29 @@ async def publish(update: Update, context: ContextTypes.DEFAULT_TYPE):
             )
             return
 
-        published = 0
-        skipped = 0
+    except Exception as exc:
+        logging.exception("Помилка отримання товарів із Supabase")
+        await update.message.reply_text(
+            f"❌ Помилка читання товарів із бази: {str(exc)[:300]}"
+        )
+        return
 
-        for product in products:
-            image_url = product.get("image_url")
+    for product in products:
+        product_id = product.get("id")
+        product_name = product.get("name") or "Без назви"
+
+        try:
+            image_url = (product.get("image_url") or "").strip()
 
             if not image_url:
-                logging.warning(
-                    "Пропущено товар %s: немає фото",
-                    product.get("id"),
-                )
+                logging.warning("Товар без фото: %s", product_id)
                 skipped += 1
                 continue
 
-            # Отримуємо доступні розміри
             sizes_result = (
                 supabase.table("product_sizes")
                 .select("size,stock")
-                .eq("product_id", product["id"])
+                .eq("product_id", product_id)
                 .execute()
             )
 
@@ -603,14 +633,13 @@ async def publish(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     continue
 
                 sizes_text = (
-                    f"• {product.get('size') or 'Уточнюйте'} "
-                    f"— {stock} шт."
+                    f"• {product.get('size') or 'Уточнюйте'} — {stock} шт."
                 )
 
             price = float(product.get("price") or 0)
 
             caption = (
-                f"👟 {product['name']}\n\n"
+                f"👟 {product_name}\n\n"
                 f"💰 Ціна: {price:.2f} грн\n\n"
                 f"📏 Розміри та залишки:\n{sizes_text}\n\n"
                 "💙💛 Замовляйте у нашому Telegram-боті!"
@@ -623,13 +652,12 @@ async def publish(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 )
             ]])
 
-            # Публікуємо фото з повтором у разі обмежень Telegram
             sent = False
 
             for attempt in range(5):
                 try:
                     await context.bot.send_photo(
-                        chat_id=int(CHANNEL_ID),
+                        chat_id=channel_id,
                         photo=image_url,
                         caption=caption,
                         reply_markup=keyboard,
@@ -644,52 +672,74 @@ async def publish(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     wait_seconds = int(exc.retry_after) + 2
 
                     logging.warning(
-                        "Telegram обмежив публікацію. "
-                        "Повтор через %s секунд.",
+                        "Telegram обмежив публікацію. Повтор через %s секунд.",
                         wait_seconds,
                     )
 
                     await asyncio.sleep(wait_seconds)
 
-            if sent:
-                # Позначаємо товар опублікованим тільки після успішної публікації
-                supabase.table("products").update({
-                    "telegram_published": True
-                }).eq("id", product["id"]).execute()
+            if not sent:
+                failed += 1
+                continue
 
+            try:
+                (
+                    supabase.table("products")
+                    .update({"telegram_published": True})
+                    .eq("id", product_id)
+                    .execute()
+                )
                 published += 1
-                await asyncio.sleep(3)
 
-        await update.message.reply_text(
-            "✅ Публікацію завершено!\n\n"
-            f"Опубліковано: {published}\n"
-            f"Пропущено: {skipped}"
-        )
+            except Exception:
+                sent_unmarked += 1
+                logging.exception(
+                    "Фото опубліковано, але товар не позначено в базі: %s",
+                    product_id,
+                )
 
-    except Exception:
-        logging.exception("Помилка публікації товарів")
-        await update.message.reply_text(
-            "❌ Помилка публікації. Перевір журнал Render."
-        )
+            await asyncio.sleep(3)
+
+        except Exception as exc:
+            failed += 1
+            logging.exception(
+                "Помилка товару %s (%s)",
+                product_id,
+                product_name,
+            )
+            logging.error("Деталі помилки: %s", str(exc)[:1000])
+            continue
+
+    await update.message.reply_text(
+        "📊 Результат публікації:\n\n"
+        f"✅ Опубліковано й позначено в базі: {published}\n"
+        f"⚠️ Опубліковано, але не позначено в базі: {sent_unmarked}\n"
+        f"⏭ Пропущено: {skipped}\n"
+        f"❌ Помилок: {failed}"
+    )
 
 
-# ==============================
+# ==========================================
 # ОБРОБНИК ПОМИЛОК
-# ==============================
+# ==========================================
 
 async def error_handler(
     update: object,
     context: ContextTypes.DEFAULT_TYPE,
 ):
-    logging.exception(
+    logging.error(
         "Помилка під час обробки Telegram-запиту",
-        exc_info=context.error,
+        exc_info=(
+            type(context.error),
+            context.error,
+            context.error.__traceback__,
+        ) if context.error else None,
     )
 
 
-# ==============================
+# ==========================================
 # ЗАПУСК TELEGRAM-БОТА
-# ==============================
+# ==========================================
 
 def main():
     if not TOKEN:
@@ -712,10 +762,8 @@ def main():
         .build()
     )
 
-    # Команда старту
     application.add_handler(CommandHandler("start", start))
 
-    # Оформлення замовлення
     order_handler = ConversationHandler(
         entry_points=[
             CallbackQueryHandler(begin_order, pattern="^order$")
@@ -731,16 +779,10 @@ def main():
                 MessageHandler(filters.TEXT & ~filters.COMMAND, get_product)
             ],
             CHOOSE_PRODUCT: [
-                CallbackQueryHandler(
-                    choose_product,
-                    pattern="^prod:",
-                )
+                CallbackQueryHandler(choose_product, pattern="^prod:")
             ],
             CHOOSE_SIZE: [
-                CallbackQueryHandler(
-                    choose_size,
-                    pattern="^size:",
-                )
+                CallbackQueryHandler(choose_size, pattern="^size:")
             ],
             QUANTITY: [
                 MessageHandler(
@@ -767,7 +809,6 @@ def main():
 
     application.add_handler(order_handler)
 
-    # Інші кнопки меню
     application.add_handler(
         CallbackQueryHandler(
             buttons,
@@ -775,10 +816,7 @@ def main():
         )
     )
 
-    # Публікація товарів
-    application.add_handler(
-        CommandHandler("publish", publish)
-    )
+    application.add_handler(CommandHandler("publish", publish))
 
     application.add_error_handler(error_handler)
 
