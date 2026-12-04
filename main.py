@@ -258,7 +258,7 @@ async def show_product_sizes(message, context, product):
     try:
         result = (
             supabase.table("product_sizes")
-            .select("id,size,stock")
+            .select("id,size,stock,price")
             .eq("product_id", product["id"])
             .execute()
         )
@@ -409,7 +409,7 @@ async def choose_size(update: Update, context: ContextTypes.DEFAULT_TYPE):
     try:
         result = (
             supabase.table("product_sizes")
-            .select("id,product_id,size,stock")
+            .select("id,product_id,size,stock,price")
             .eq("id", size_id)
             .eq("product_id", product["id"])
             .limit(1)
@@ -428,6 +428,7 @@ async def choose_size(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
         context.user_data["selected_size_id"] = size_id
         context.user_data["selected_size"] = item["size"]
+        context.user_data["selected_size_price"] = float(item.get("price") if item.get("price") is not None else product.get("price") or 0)
         context.user_data["available_stock"] = stock
 
         await query.edit_message_text(
@@ -467,7 +468,7 @@ async def get_quantity(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text("Почніть замовлення знову: /start")
         return ConversationHandler.END
 
-    price = float(product.get("price") or 0)
+    price = float(context.user_data.get("selected_size_price", product.get("price") or 0))
     total = round(price * quantity, 2)
     context.user_data["quantity"] = quantity
     context.user_data["total"] = total
@@ -508,7 +509,7 @@ async def confirm_order(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     try:
         quantity = int(context.user_data["quantity"])
-        price = float(product.get("price") or 0)
+        price = float(context.user_data.get("selected_size_price", product.get("price") or 0))
 
         result = supabase.rpc(
             "create_order_and_deduct_stock",
