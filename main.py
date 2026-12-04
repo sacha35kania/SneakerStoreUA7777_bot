@@ -40,7 +40,7 @@ supabase = (
     else None
 )
 
-CATALOG_LINK = "https://t.me/+q-cn7EyIfmpkNGZi"
+CATALOG_LINK = "https://t.me/+GpwuXCcfRFI2ZGJi"
 
 NAME, PHONE, PRODUCT, CHOOSE_PRODUCT, CHOOSE_SIZE, QUANTITY, CONFIRM = range(7)
 
