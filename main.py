@@ -42,7 +42,7 @@ BOT_USERNAME = "SneakerStoreUA7777_bot"
 # За потреби його можна перевизначити змінною CATALOG_LINK у Render.
 CATALOG_LINK = os.getenv(
     "CATALOG_LINK",
-    "https://t.me/magazyn_vzuttya_ua",
+    "https://magazyn-vzuttya.onrender.com",
 ).strip()
 
 supabase = (
