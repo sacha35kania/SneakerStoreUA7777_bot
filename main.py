@@ -24,7 +24,7 @@ logging.basicConfig(
 )
 
 TOKEN = "".join(os.getenv("BOT_TOKEN", "").split())
-CHANNEL_ID = os.getenv("CHANNEL_ID", "").strip()
+CHANNEL_ID = os.getenv("CHANNEL_ID", "@httpstmemagazyn_vzuttya_ua").strip()
 
 # Підтримує GROUP_ID, ADMIN_CHAT_ID та ADMIN_ID.
 ORDER_CHAT_ID = (
