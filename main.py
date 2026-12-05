@@ -28,7 +28,9 @@ CHANNEL_ID = os.getenv("CHANNEL_ID", "@httpstmemagazyn_vzuttya_ua").strip()
 
 # Підтримує GROUP_ID, ADMIN_CHAT_ID та ADMIN_ID.
 ORDER_CHAT_ID = (
-    os.getenv("GROUP_ID", "").strip()
+    os.getenv("TELEGRAM_ADMIN_CHAT_ID", "").strip()
+    or os.getenv("GROUP_ID", "").strip()
+    or os.getenv("TELEGRAM_GROUP_ID", "").strip()
     or os.getenv("ADMIN_CHAT_ID", "").strip()
     or os.getenv("ADMIN_ID", "").strip()
 )
@@ -581,12 +583,18 @@ async def confirm_order(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
         await query.edit_message_text(confirmation)
 
-    except Exception:
+    except Exception as exc:
         logging.exception("Помилка оформлення замовлення")
-        await query.edit_message_text(
-            "❌ Не вдалося оформити замовлення. "
-            "Спробуйте пізніше або зверніться до менеджера."
-        )
+        error_text = str(exc).lower()
+        if "size_unavailable" in error_text:
+            message = "❌ Обраний розмір уже недоступний. Почніть замовлення знову та оберіть інший розмір."
+        elif "insufficient_stock" in error_text:
+            message = "❌ На жаль, потрібної кількості вже немає в наявності. Оновіть каталог і спробуйте ще раз."
+        elif "product_not_found" in error_text:
+            message = "❌ Цей товар більше недоступний. Оберіть інший товар у каталозі."
+        else:
+            message = "❌ Не вдалося оформити замовлення. Спробуйте пізніше або зверніться до менеджера."
+        await query.edit_message_text(message)
 
     context.user_data.clear()
     return ConversationHandler.END
