@@ -1,3 +1,4 @@
+
 import asyncio
 import logging
 import os
@@ -24,9 +25,8 @@ logging.basicConfig(
 )
 
 TOKEN = "".join(os.getenv("BOT_TOKEN", "").split())
-CHANNEL_ID = os.getenv("CHANNEL_ID", "@httpstmemagazyn_vzuttya_ua").strip()
+CHANNEL_ID = os.getenv("CHANNEL_ID", "").strip()
 
-# Підтримує GROUP_ID, ADMIN_CHAT_ID та ADMIN_ID.
 ORDER_CHAT_ID = (
     os.getenv("TELEGRAM_ADMIN_CHAT_ID", "").strip()
     or os.getenv("GROUP_ID", "").strip()
@@ -40,12 +40,21 @@ SUPABASE_KEY = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "").strip()
 
 BOT_USERNAME = "SneakerStoreUA7777_bot"
 
-# Основне посилання на публічний канал магазину.
-# За потреби його можна перевизначити змінною CATALOG_LINK у Render.
 CATALOG_LINK = os.getenv(
     "CATALOG_LINK",
     "https://magazyn-vzuttya.onrender.com",
 ).strip()
+
+PUBLISH_SKUS = [
+    "AV2609-010",
+    "AV2609-100",
+    "AV2609-410",
+    "AV2609-412",
+    "AV2609-463",
+    "AV2609-657",
+    "AV2609-819",
+    "SX4926-001",
+]
 
 supabase = (
     create_client(SUPABASE_URL, SUPABASE_KEY)
@@ -66,7 +75,10 @@ def menu():
 
 def catalog_keyboard():
     return InlineKeyboardMarkup([[
-        InlineKeyboardButton("👟 Відкрити каталог товарів", url=CATALOG_LINK)
+        InlineKeyboardButton(
+            "👟 Відкрити каталог товарів",
+            url=CATALOG_LINK,
+        )
     ]])
 
 
@@ -84,20 +96,23 @@ def sync_bot_user(user, phone=None):
             "username": user.username,
             "full_name": full_name or None,
         }
+
         if phone:
             data["phone"] = phone
 
         supabase.table("bot_users").upsert(
-            data, on_conflict="telegram_id"
+            data,
+            on_conflict="telegram_id",
         ).execute()
+
     except Exception:
-        logging.exception("Помилка збереження користувача в bot_users")
+        logging.exception("Помилка збереження користувача")
 
 
 def load_product(product_id):
     result = (
         supabase.table("products")
-        .select("id,name,price,stock,size,image_url")
+        .select("id,sku,name,price,stock,size,image_url")
         .eq("id", product_id)
         .eq("is_active", True)
         .limit(1)
@@ -107,36 +122,35 @@ def load_product(product_id):
 
 
 def get_chat_target(value):
-    """Telegram приймає числовий chat_id або @username."""
     if not value:
         return None
+
     value = str(value).strip()
+
     try:
         return int(value)
     except ValueError:
         return value
 
 
-# -------------------- КОМАНДИ ДЛЯ ПЕРЕВІРКИ --------------------
+# -------------------- КОМАНДИ --------------------
 
 async def myid(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    user_id = update.effective_user.id
-    chat_id = update.effective_chat.id
     await update.effective_message.reply_text(
-        f"Ваш Telegram ID: {user_id}\n"
-        f"ID цього чату: {chat_id}"
+        f"Ваш Telegram ID: {update.effective_user.id}\n"
+        f"ID цього чату: {update.effective_chat.id}"
     )
 
 
 async def catalog_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.effective_message.reply_text(
         "👟 Наш каталог взуття 💙💛\n\n"
-        "Перегляньте моделі, фото, ціни та розміри в каналі магазину.",
+        "Перегляньте моделі, фото, ціни та розміри.",
         reply_markup=catalog_keyboard(),
     )
 
 
-# -------------------- START / ЗАМОВЛЕННЯ З КАНАЛУ --------------------
+# -------------------- START --------------------
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     context.user_data.clear()
@@ -155,6 +169,7 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
         try:
             product = load_product(product_id)
+
             if not product:
                 await update.effective_message.reply_text(
                     "Цей товар більше недоступний.",
@@ -163,15 +178,17 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 return ConversationHandler.END
 
             context.user_data["selected_product"] = product
+
             await update.effective_message.reply_text(
                 f"👟 Ви обрали: {product['name']}\n"
                 f"💰 Ціна: {float(product.get('price') or 0):.2f} грн\n\n"
                 "Для оформлення замовлення введіть своє ім'я:"
             )
+
             return NAME
 
         except Exception:
-            logging.exception("Помилка відкриття товару з посилання")
+            logging.exception("Помилка відкриття товару")
             await update.effective_message.reply_text(
                 "Не вдалося відкрити товар. Спробуйте пізніше.",
                 reply_markup=menu(),
@@ -183,10 +200,11 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "Оберіть дію:",
         reply_markup=menu(),
     )
+
     return ConversationHandler.END
 
 
-# -------------------- КНОПКИ ГОЛОВНОГО МЕНЮ --------------------
+# -------------------- ГОЛОВНЕ МЕНЮ --------------------
 
 async def buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
@@ -198,7 +216,7 @@ async def buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
             text=(
                 "👟 Наш каталог взуття 💙💛\n\n"
                 "Тут зібрані моделі з фото, цінами та розмірами.\n"
-                "Оберіть товар у каналі та натисніть «🛍 Замовити»."
+                "Оберіть товар і натисніть «🛍 Замовити»."
             ),
             reply_markup=catalog_keyboard(),
         )
@@ -207,25 +225,27 @@ async def buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await context.bot.send_message(
             chat_id=query.from_user.id,
             text=(
-                "☎️ Напишіть нам своє запитання у відповідь на це повідомлення. "
+                "☎️ Напишіть нам своє запитання. "
                 "Менеджер зв'яжеться з вами."
             ),
             reply_markup=menu(),
         )
 
 
-# -------------------- ПОЧАТОК ЗАМОВЛЕННЯ З МЕНЮ --------------------
+# -------------------- ПОЧАТОК ЗАМОВЛЕННЯ --------------------
 
 async def begin_order(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
     await query.answer()
     context.user_data.clear()
+
     await query.message.reply_text("Як до вас звертатися? Введіть ім'я:")
     return NAME
 
 
 async def get_name(update: Update, context: ContextTypes.DEFAULT_TYPE):
     name = (update.message.text or "").strip()
+
     if not name:
         await update.message.reply_text("Введіть своє ім'я:")
         return NAME
@@ -237,6 +257,7 @@ async def get_name(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 async def get_phone(update: Update, context: ContextTypes.DEFAULT_TYPE):
     phone = (update.message.text or "").strip()
+
     if not phone:
         await update.message.reply_text("Введіть номер телефону:")
         return PHONE
@@ -245,6 +266,7 @@ async def get_phone(update: Update, context: ContextTypes.DEFAULT_TYPE):
     sync_bot_user(update.effective_user, phone=phone)
 
     product = context.user_data.get("selected_product")
+
     if product:
         return await show_product_sizes(update.message, context, product)
 
@@ -254,7 +276,7 @@ async def get_phone(update: Update, context: ContextTypes.DEFAULT_TYPE):
     return PRODUCT
 
 
-# -------------------- РОЗМІРИ ТОВАРУ --------------------
+# -------------------- РОЗМІРИ --------------------
 
 async def show_product_sizes(message, context, product):
     try:
@@ -266,20 +288,28 @@ async def show_product_sizes(message, context, product):
         )
 
         sizes = result.data or []
+
         available_sizes = [
-            item for item in sizes if int(item.get("stock") or 0) > 0
+            item for item in sizes
+            if int(item.get("stock") or 0) > 0
         ]
 
         if available_sizes:
             keyboard = [
-                [InlineKeyboardButton(
-                    f"{item['size']} (залишок: {item['stock']})",
-                    callback_data=f"size:{item['id']}",
-                )]
+                [
+                    InlineKeyboardButton(
+                        f"{item['size']} (залишок: {item['stock']})",
+                        callback_data=f"size:{item['id']}",
+                    )
+                ]
                 for item in available_sizes
             ]
+
             keyboard.append([
-                InlineKeyboardButton("❌ Скасувати", callback_data="cancel_order")
+                InlineKeyboardButton(
+                    "❌ Скасувати",
+                    callback_data="cancel_order",
+                )
             ])
 
             await message.reply_text(
@@ -288,9 +318,11 @@ async def show_product_sizes(message, context, product):
                 "📏 Оберіть потрібний розмір:",
                 reply_markup=InlineKeyboardMarkup(keyboard),
             )
+
             return CHOOSE_SIZE
 
         stock = int(product.get("stock") or 0)
+
         if stock <= 0:
             await message.reply_text(
                 "На жаль, товару немає в наявності.",
@@ -301,6 +333,9 @@ async def show_product_sizes(message, context, product):
 
         context.user_data["selected_size_id"] = None
         context.user_data["selected_size"] = product.get("size") or "Уточнюйте"
+        context.user_data["selected_size_price"] = float(
+            product.get("price") or 0
+        )
         context.user_data["available_stock"] = stock
 
         await message.reply_text(
@@ -308,10 +343,11 @@ async def show_product_sizes(message, context, product):
             f"Залишок: {stock} шт.\n\n"
             "Введіть кількість:"
         )
+
         return QUANTITY
 
     except Exception:
-        logging.exception("Помилка отримання розмірів товару")
+        logging.exception("Помилка отримання розмірів")
         await message.reply_text(
             "Не вдалося отримати розміри товару. Спробуйте пізніше."
         )
@@ -326,6 +362,7 @@ async def get_product(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return ConversationHandler.END
 
     search_text = (update.message.text or "").strip()
+
     if not search_text:
         await update.message.reply_text("Введіть назву товару:")
         return PRODUCT
@@ -333,12 +370,13 @@ async def get_product(update: Update, context: ContextTypes.DEFAULT_TYPE):
     try:
         result = (
             supabase.table("products")
-            .select("id,name,price,stock,size,image_url")
+            .select("id,sku,name,price,stock,size,image_url")
             .eq("is_active", True)
             .ilike("name", f"%{search_text}%")
             .limit(10)
             .execute()
         )
+
         products = result.data or []
 
         if not products:
@@ -348,6 +386,7 @@ async def get_product(update: Update, context: ContextTypes.DEFAULT_TYPE):
             return PRODUCT
 
         keyboard = []
+
         for item in products:
             keyboard.append([
                 InlineKeyboardButton(
@@ -357,13 +396,17 @@ async def get_product(update: Update, context: ContextTypes.DEFAULT_TYPE):
             ])
 
         keyboard.append([
-            InlineKeyboardButton("❌ Скасувати", callback_data="cancel_order")
+            InlineKeyboardButton(
+                "❌ Скасувати",
+                callback_data="cancel_order",
+            )
         ])
 
         await update.message.reply_text(
             "Оберіть товар:",
             reply_markup=InlineKeyboardMarkup(keyboard),
         )
+
         return CHOOSE_PRODUCT
 
     except Exception:
@@ -381,13 +424,16 @@ async def choose_product(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return ConversationHandler.END
 
     product_id = query.data.split(":", 1)[1]
+
     try:
         product = load_product(product_id)
+
         if not product:
             await query.edit_message_text("Товар більше недоступний.")
             return ConversationHandler.END
 
         context.user_data["selected_product"] = product
+
         return await show_product_sizes(query.message, context, product)
 
     except Exception:
@@ -403,11 +449,13 @@ async def choose_size(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await query.answer()
 
     product = context.user_data.get("selected_product")
+
     if not product:
         await query.edit_message_text("Почніть замовлення знову: /start")
         return ConversationHandler.END
 
     size_id = query.data.split(":", 1)[1]
+
     try:
         result = (
             supabase.table("product_sizes")
@@ -424,13 +472,18 @@ async def choose_size(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
         item = result.data[0]
         stock = int(item.get("stock") or 0)
+
         if stock <= 0:
             await query.edit_message_text("Цей розмір закінчився.")
             return ConversationHandler.END
 
         context.user_data["selected_size_id"] = size_id
         context.user_data["selected_size"] = item["size"]
-        context.user_data["selected_size_price"] = float(item.get("price") if item.get("price") is not None else product.get("price") or 0)
+        context.user_data["selected_size_price"] = float(
+            item.get("price")
+            if item.get("price") is not None
+            else product.get("price") or 0
+        )
         context.user_data["available_stock"] = stock
 
         await query.edit_message_text(
@@ -439,6 +492,7 @@ async def choose_size(update: Update, context: ContextTypes.DEFAULT_TYPE):
             f"Залишок: {stock}\n\n"
             "Введіть кількість:"
         )
+
         return QUANTITY
 
     except Exception:
@@ -452,13 +506,18 @@ async def choose_size(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def get_quantity(update: Update, context: ContextTypes.DEFAULT_TYPE):
     try:
         quantity = int((update.message.text or "").strip())
+
         if quantity < 1:
             raise ValueError
+
     except ValueError:
-        await update.message.reply_text("Введіть ціле число, наприклад 1:")
+        await update.message.reply_text(
+            "Введіть ціле число, наприклад 1:"
+        )
         return QUANTITY
 
     stock = int(context.user_data.get("available_stock") or 0)
+
     if quantity > stock:
         await update.message.reply_text(
             f"Є лише {stock} шт. Введіть меншу кількість:"
@@ -466,20 +525,36 @@ async def get_quantity(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return QUANTITY
 
     product = context.user_data.get("selected_product")
+
     if not product:
         await update.message.reply_text("Почніть замовлення знову: /start")
         return ConversationHandler.END
 
-    price = float(context.user_data.get("selected_size_price", product.get("price") or 0))
+    price = float(
+        context.user_data.get(
+            "selected_size_price",
+            product.get("price") or 0,
+        )
+    )
+
     total = round(price * quantity, 2)
+
     context.user_data["quantity"] = quantity
     context.user_data["total"] = total
 
     keyboard = InlineKeyboardMarkup([
-        [InlineKeyboardButton(
-            "✅ Підтвердити замовлення", callback_data="confirm_order"
-        )],
-        [InlineKeyboardButton("❌ Скасувати", callback_data="cancel_order")],
+        [
+            InlineKeyboardButton(
+                "✅ Підтвердити замовлення",
+                callback_data="confirm_order",
+            )
+        ],
+        [
+            InlineKeyboardButton(
+                "❌ Скасувати",
+                callback_data="cancel_order",
+            )
+        ],
     ])
 
     await update.message.reply_text(
@@ -492,6 +567,7 @@ async def get_quantity(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "Підтверджуєте?",
         reply_markup=keyboard,
     )
+
     return CONFIRM
 
 
@@ -504,6 +580,7 @@ async def confirm_order(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return ConversationHandler.END
 
     product = context.user_data.get("selected_product")
+
     if not product:
         await query.edit_message_text("Почніть замовлення знову: /start")
         context.user_data.clear()
@@ -511,7 +588,13 @@ async def confirm_order(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     try:
         quantity = int(context.user_data["quantity"])
-        price = float(context.user_data.get("selected_size_price", product.get("price") or 0))
+
+        price = float(
+            context.user_data.get(
+                "selected_size_price",
+                product.get("price") or 0,
+            )
+        )
 
         result = supabase.rpc(
             "create_order_and_deduct_stock",
@@ -527,20 +610,24 @@ async def confirm_order(update: Update, context: ContextTypes.DEFAULT_TYPE):
         ).execute()
 
         rows = result.data or []
+
         if isinstance(rows, dict):
             rows = [rows]
+
         if not rows or not isinstance(rows[0], dict):
             raise RuntimeError(
-                "CRM не повернула номер замовлення. Перевірте RPC-функцію."
+                "CRM не повернула номер замовлення."
             )
 
         order_number = rows[0].get("order_number") or "—"
         total = round(price * quantity, 2)
 
         admin_notified = False
+
         if ORDER_CHAT_ID:
             try:
                 target = get_chat_target(ORDER_CHAT_ID)
+
                 await context.bot.send_message(
                     chat_id=target,
                     text=(
@@ -555,14 +642,14 @@ async def confirm_order(update: Update, context: ContextTypes.DEFAULT_TYPE):
                         f"Telegram ID: {query.from_user.id}"
                     ),
                 )
+
                 admin_notified = True
+
             except Exception:
-                logging.exception("Замовлення збережено, але сповіщення не надіслано")
+                logging.exception("Не вдалося повідомити адміністратора")
+
         else:
-            logging.warning(
-                "ORDER_CHAT_ID не налаштований: замовлення %s не надіслано адміністратору",
-                order_number,
-            )
+            logging.warning("ORDER_CHAT_ID не налаштований")
 
         confirmation = (
             "✅ Замовлення успішно оформлено!\n\n"
@@ -574,11 +661,14 @@ async def confirm_order(update: Update, context: ContextTypes.DEFAULT_TYPE):
         )
 
         if admin_notified:
-            confirmation += "Наш менеджер отримав замовлення та зв'яжеться з вами 💙💛"
+            confirmation += (
+                "Наш менеджер отримав замовлення "
+                "та зв'яжеться з вами 💙💛"
+            )
         else:
             confirmation += (
-                "Замовлення збережено. Менеджер перевірить його та зв'яжеться "
-                "з вами. Якщо потрібно терміново — напишіть у канал магазину."
+                "Замовлення збережено. Менеджер перевірить його "
+                "та зв'яжеться з вами."
             )
 
         await query.edit_message_text(confirmation)
@@ -586,14 +676,19 @@ async def confirm_order(update: Update, context: ContextTypes.DEFAULT_TYPE):
     except Exception as exc:
         logging.exception("Помилка оформлення замовлення")
         error_text = str(exc).lower()
+
         if "size_unavailable" in error_text:
-            message = "❌ Обраний розмір уже недоступний. Почніть замовлення знову та оберіть інший розмір."
+            message = "❌ Обраний розмір уже недоступний."
         elif "insufficient_stock" in error_text:
-            message = "❌ На жаль, потрібної кількості вже немає в наявності. Оновіть каталог і спробуйте ще раз."
+            message = "❌ Недостатня кількість товару."
         elif "product_not_found" in error_text:
-            message = "❌ Цей товар більше недоступний. Оберіть інший товар у каталозі."
+            message = "❌ Цей товар більше недоступний."
         else:
-            message = "❌ Не вдалося оформити замовлення. Спробуйте пізніше або зверніться до менеджера."
+            message = (
+                "❌ Не вдалося оформити замовлення. "
+                "Спробуйте пізніше або зверніться до менеджера."
+            )
+
         await query.edit_message_text(message)
 
     context.user_data.clear()
@@ -608,29 +703,35 @@ async def cancel_order(update: Update, context: ContextTypes.DEFAULT_TYPE):
     context.user_data.clear()
 
     await query.edit_message_text("Замовлення скасовано.")
+
     await context.bot.send_message(
         chat_id=query.from_user.id,
         text="Головне меню:",
         reply_markup=menu(),
     )
+
     return ConversationHandler.END
 
 
 async def cancel(update: Update, context: ContextTypes.DEFAULT_TYPE):
     context.user_data.clear()
+
     if update.message:
         await update.message.reply_text(
             "Дію скасовано.",
             reply_markup=menu(),
         )
+
     return ConversationHandler.END
 
 
-# -------------------- ПУБЛІКАЦІЯ ТОВАРІВ У КАНАЛ --------------------
+# -------------------- ПУБЛІКАЦІЯ ВІСЬМИ ТОВАРІВ --------------------
 
 async def publish(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not supabase:
-        await update.effective_message.reply_text("❌ Supabase не підключений.")
+        await update.effective_message.reply_text(
+            "❌ Supabase не підключений."
+        )
         return
 
     if not CHANNEL_ID:
@@ -646,6 +747,7 @@ async def publish(update: Update, context: ContextTypes.DEFAULT_TYPE):
             chat_id=channel_target,
             user_id=update.effective_user.id,
         )
+
         if member.status not in ("administrator", "creator"):
             await update.effective_message.reply_text(
                 "❌ Публікувати товари може тільки адміністратор каналу."
@@ -656,20 +758,24 @@ async def publish(update: Update, context: ContextTypes.DEFAULT_TYPE):
             chat_id=channel_target,
             user_id=context.bot.id,
         )
+
         if bot_member.status not in ("administrator", "creator"):
             await update.effective_message.reply_text(
-                "❌ Додайте бота адміністраторам каналу з правом публікації."
+                "❌ Боту потрібне право публікації повідомлень."
             )
             return
 
     except Exception as exc:
         logging.exception("Помилка перевірки каналу")
+
         await update.effective_message.reply_text(
             f"❌ Не вдалося перевірити канал: {str(exc)[:250]}"
         )
         return
 
-    await update.effective_message.reply_text("⏳ Починаю публікацію товарів...")
+    await update.effective_message.reply_text(
+        "⏳ Готую публікацію восьми вибраних товарів..."
+    )
 
     published = 0
     skipped = 0
@@ -679,35 +785,57 @@ async def publish(update: Update, context: ContextTypes.DEFAULT_TYPE):
     try:
         result = (
             supabase.table("products")
-            .select("id,name,price,stock,size,image_url,telegram_published")
+            .select(
+                "id,sku,name,price,stock,size,image_url,telegram_published"
+            )
+            .in_("sku", PUBLISH_SKUS)
             .eq("is_active", True)
             .eq("telegram_published", False)
-            .limit(10)
             .execute()
         )
-        products = result.data or []
 
-        if not products:
-            await update.effective_message.reply_text(
-                "Немає активних товарів для публікації."
-            )
-            return
+        products = result.data or []
 
     except Exception as exc:
         logging.exception("Помилка отримання товарів")
+
         await update.effective_message.reply_text(
             f"❌ Помилка читання товарів: {str(exc)[:250]}"
         )
         return
 
-    for product in products:
+    if not products:
+        await update.effective_message.reply_text(
+            "ℹ️ Серед вибраних товарів немає позицій для публікації."
+        )
+        return
+
+    # Публікуємо у порядку, заданому в PUBLISH_SKUS.
+    products_by_sku = {
+        item.get("sku"): item
+        for item in products
+    }
+
+    for sku in PUBLISH_SKUS:
+        product = products_by_sku.get(sku)
+
+        if not product:
+            skipped += 1
+            logging.warning(
+                "Товар %s відсутній, неактивний або вже опублікований",
+                sku,
+            )
+            continue
+
         product_id = product.get("id")
         product_name = product.get("name") or "Без назви"
 
         try:
             image_url = (product.get("image_url") or "").strip()
+
             if not image_url:
                 skipped += 1
+                logging.warning("Немає фото товару %s", sku)
                 continue
 
             sizes_result = (
@@ -716,6 +844,7 @@ async def publish(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 .eq("product_id", product_id)
                 .execute()
             )
+
             available_sizes = [
                 item for item in (sizes_result.data or [])
                 if int(item.get("stock") or 0) > 0
@@ -728,29 +857,38 @@ async def publish(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 )
             else:
                 stock = int(product.get("stock") or 0)
+
                 if stock <= 0:
                     skipped += 1
                     continue
+
                 sizes_text = (
                     f"• {product.get('size') or 'Уточнюйте'} — {stock} шт."
                 )
 
             price = float(product.get("price") or 0)
+
             caption = (
-                f"👟 {product_name}\n\n"
+                f"👟 {product_name}\n"
+                f"🏷 Артикул: {sku}\n\n"
                 f"💰 Ціна: {price:.2f} грн\n\n"
-                f"📏 Розміри та залишки:\n{sizes_text}\n\n"
+                f"📏 Доступні розміри:\n{sizes_text}\n\n"
                 "💙💛 Натискайте кнопку нижче, щоб замовити!"
             )
 
             order_link = (
                 f"https://t.me/{BOT_USERNAME}?start=order_{product_id}"
             )
+
             keyboard = InlineKeyboardMarkup([[
-                InlineKeyboardButton("🛍 Замовити", url=order_link)
+                InlineKeyboardButton(
+                    "🛍 Замовити",
+                    url=order_link,
+                )
             ]])
 
             sent = False
+
             for attempt in range(5):
                 try:
                     await context.bot.send_photo(
@@ -759,12 +897,17 @@ async def publish(update: Update, context: ContextTypes.DEFAULT_TYPE):
                         caption=caption,
                         reply_markup=keyboard,
                     )
+
                     sent = True
                     break
+
                 except RetryAfter as exc:
                     if attempt == 4:
                         raise
-                    await asyncio.sleep(int(exc.retry_after) + 2)
+
+                    await asyncio.sleep(
+                        int(exc.retry_after) + 2
+                    )
 
             if not sent:
                 failed += 1
@@ -777,26 +920,30 @@ async def publish(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     .eq("id", product_id)
                     .execute()
                 )
+
                 published += 1
+
             except Exception:
                 sent_unmarked += 1
+
                 logging.exception(
                     "Товар опубліковано, але не позначено в базі: %s",
-                    product_id,
+                    sku,
                 )
 
             await asyncio.sleep(3)
 
         except Exception:
             failed += 1
+
             logging.exception(
                 "Помилка публікації товару %s (%s)",
-                product_id,
+                sku,
                 product_name,
             )
 
     await update.effective_message.reply_text(
-        "📊 Результат публікації:\n\n"
+        "📊 Результат публікації восьми вибраних товарів:\n\n"
         f"✅ Опубліковано й позначено в базі: {published}\n"
         f"⚠️ Опубліковано, але не позначено: {sent_unmarked}\n"
         f"⏭ Пропущено: {skipped}\n"
@@ -829,8 +976,10 @@ def main():
         )
 
     render_url = os.getenv(
-        "RENDER_EXTERNAL_URL", ""
+        "RENDER_EXTERNAL_URL",
+        "",
     ).strip().rstrip("/")
+
     port = int(os.getenv("PORT", "10000"))
 
     if not render_url:
@@ -845,31 +994,53 @@ def main():
         ],
         states={
             NAME: [
-                MessageHandler(filters.TEXT & ~filters.COMMAND, get_name)
+                MessageHandler(
+                    filters.TEXT & ~filters.COMMAND,
+                    get_name,
+                )
             ],
             PHONE: [
-                MessageHandler(filters.TEXT & ~filters.COMMAND, get_phone)
+                MessageHandler(
+                    filters.TEXT & ~filters.COMMAND,
+                    get_phone,
+                )
             ],
             PRODUCT: [
-                MessageHandler(filters.TEXT & ~filters.COMMAND, get_product)
+                MessageHandler(
+                    filters.TEXT & ~filters.COMMAND,
+                    get_product,
+                )
             ],
             CHOOSE_PRODUCT: [
-                CallbackQueryHandler(choose_product, pattern="^prod:")
+                CallbackQueryHandler(
+                    choose_product,
+                    pattern="^prod:",
+                )
             ],
             CHOOSE_SIZE: [
-                CallbackQueryHandler(choose_size, pattern="^size:")
+                CallbackQueryHandler(
+                    choose_size,
+                    pattern="^size:",
+                )
             ],
             QUANTITY: [
-                MessageHandler(filters.TEXT & ~filters.COMMAND, get_quantity)
+                MessageHandler(
+                    filters.TEXT & ~filters.COMMAND,
+                    get_quantity,
+                )
             ],
             CONFIRM: [
                 CallbackQueryHandler(
-                    confirm_order, pattern="^confirm_order$"
+                    confirm_order,
+                    pattern="^confirm_order$",
                 )
             ],
         },
         fallbacks=[
-            CallbackQueryHandler(cancel_order, pattern="^cancel_order$"),
+            CallbackQueryHandler(
+                cancel_order,
+                pattern="^cancel_order$",
+            ),
             CommandHandler("cancel", cancel),
             CommandHandler("start", start),
         ],
@@ -877,13 +1048,18 @@ def main():
     )
 
     application.add_handler(order_handler)
+
     application.add_handler(
-        CallbackQueryHandler(buttons, pattern="^(catalog|contacts)$")
+        CallbackQueryHandler(
+            buttons,
+            pattern="^(catalog|contacts)$",
+        )
     )
 
     application.add_handler(CommandHandler("publish", publish))
     application.add_handler(CommandHandler("catalog", catalog_command))
     application.add_handler(CommandHandler("myid", myid))
+
     application.add_error_handler(error_handler)
 
     logging.info("Запуск Telegram-бота через webhook...")
